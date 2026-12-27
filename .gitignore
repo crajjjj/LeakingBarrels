@@ -1,0 +1,16 @@
+# build
+.xmake/
+build/
+vsxmakefiles/
+compile_commands.json
+.vs/
+.cache/
+
+# generated
+dist/**
+!dist/SKSE/
+!dist/SKSE/Plugins/
+!dist/SKSE/Plugins/LeakyBarrels.toml
+!dist/SKSE/CustomConsole/
+!dist/SKSE/CustomConsole/*.yaml
+Release/

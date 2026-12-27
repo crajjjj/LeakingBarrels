@@ -1,0 +1,82 @@
+Scriptname LeakyBarrelsTest Hidden
+{Console harness for Leaky Barrels, exposed through ConsoleUtil Extended by
+SKSE\CustomConsole\LeakyBarrels.yaml: "barrel place".
+Returned strings print to the console; they must never contain a percent sign.}
+
+; Puts a mead barrel in front of the player, its tap towards them.
+; Params in YAML order: distance, height, turn
+String Function Place(Float distance, Float height, Float turn) global
+	Return Put("mead", distance, height, turn)
+EndFunction
+
+; The same with any barrel that leaks. Where Dynamic Things Alternative has one of its own,
+; that is the one: the game shows it too, and bottles are filled at it.
+; Params in YAML order: kind, distance, height, turn
+String Function Put(String kind, Float distance, Float height, Float turn) global
+	Int id
+	Int swapped = 0
+	String plugin = "Skyrim.esm"
+	If kind == "mead"
+		id = 0x0001E3A3
+		swapped = 0x0000082A
+	ElseIf kind == "blood"
+		id = 0x0000482D
+		swapped = 0x00000895
+		plugin = "Dawnguard.esm"
+	ElseIf kind == "rain"
+		id = 0x00092129
+	ElseIf kind == "bloodrain"
+		id = 0x000042BC
+		plugin = "Dawnguard.esm"
+	ElseIf kind == "vat"
+		id = 0x0007D78C
+		swapped = 0x00000838
+	ElseIf kind == "sovngarde"
+		id = 0x0006068F
+		swapped = 0x0000085B
+		height = height + 155.0 ; its origin is its middle
+	Else
+		Return "No such kind. Try mead, blood, rain, bloodrain, vat or sovngarde."
+	EndIf
+	Form base
+	If swapped && Game.IsPluginInstalled("Dynamic Things Alternative.esp")
+		base = Game.GetFormFromFile(swapped, "Dynamic Things Alternative.esp")
+	EndIf
+	If !base
+		base = Game.GetFormFromFile(id, plugin)
+	EndIf
+	ObjectReference player = Game.GetPlayer()
+	If !base
+		Return "That barrel is missing from " + plugin + "."
+	EndIf
+	; disabled until it stands in place: it is made inside the player, tilted as they look
+	ObjectReference barrel = player.PlaceAtMe(base, 1, false, true)
+	If !barrel
+		Return "The game placed nothing."
+	EndIf
+	Float facing = player.GetAngleZ()
+	barrel.MoveTo(player, distance * Math.Sin(facing), distance * Math.Cos(facing), height, false)
+	barrel.SetAngle(0.0, 0.0, facing + turn)
+	barrel.Enable()
+	Return "Barrel placed. Close the console and shoot it."
+EndFunction
+
+; Gives the player a hunting bow, if they have none, and iron arrows, and equips both.
+; Params in YAML order: arrows
+String Function Bow(Int arrows) global
+	Actor player = Game.GetPlayer()
+	Form huntingBow = Game.GetFormFromFile(0x00013985, "Skyrim.esm")
+	Form ironArrow = Game.GetFormFromFile(0x0001397D, "Skyrim.esm")
+	If !huntingBow || !ironArrow
+		Return "The bow or the arrows are missing from Skyrim.esm."
+	EndIf
+	If player.GetItemCount(huntingBow) < 1
+		player.AddItem(huntingBow, 1, true)
+	EndIf
+	If arrows > 0
+		player.AddItem(ironArrow, arrows, true)
+	EndIf
+	player.EquipItem(huntingBow, false, true)
+	player.EquipItem(ironArrow, false, true)
+	Return "Hunting bow and " + arrows + " iron arrows given and equipped."
+EndFunction

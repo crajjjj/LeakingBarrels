@@ -1,0 +1,90 @@
+# Leaky Barrels - barrels leak where an arrow hits them. Needs PourFX.
+# Read when the game starts and again whenever a save is loaded.
+
+[general]
+enabled = true
+debug_log = true        # every arrow that hits an object, with its mesh, in LeakyBarrels.log: shows what to list below
+
+# One table for each mesh that leaks. The mesh decides, not the form, so barrels that
+# another mod swaps for its own keep working as long as they look the same.
+#   liquid  a PourFX liquid: water, ale, wine, milk, honey, blood
+#   volume  millilitres in a full barrel; a hole lets out what stands above it
+#   bottom  where the vessel starts, for one that stands on legs: 0 the foot of the mesh, 1 its top.
+#           A hit below it does nothing. 0 when left out.
+#   tap     how high the tap sits in the vessel, 0 the bottom and 1 the top. Where a mod lets you fill bottles
+#           at the barrel, that stops once the liquid stands below it.
+#   flow    millilitres a second from a hole at the bottom of a full one; it weakens as the barrel empties.
+#           A leak lasts about 2 x volume / flow seconds.
+
+[[barrel]]
+model = 'Clutter\Meadery\MeadBarrel01.nif'
+liquid = "ale"          # PourFX has no mead yet; ale is the closest
+volume = 6000
+tap = 0.35
+flow = 250
+
+# The bloody ones in Castle Volkihar
+[[barrel]]
+model = 'DLC01\Clutter\Meadery\MeadBarrel_BloodDrip01.nif'
+liquid = "blood"
+volume = 6000
+tap = 0.35
+flow = 250
+
+[[barrel]]
+model = 'DLC01\Clutter\Meadery\MeadBarrel_BloodDrip02.nif'
+liquid = "blood"
+volume = 6000
+tap = 0.35
+flow = 250
+
+# Large rain barrels. The water you see in the top of one stays where it is.
+[[barrel]]
+model = 'Clutter\LargeRainBarrel01.nif'
+liquid = "water"
+volume = 45000
+bottom = 0.34
+tap = 0.0
+flow = 900
+
+[[barrel]]
+model = 'DLC01\Clutter\LargeRainBarrel_Blood01.nif'
+liquid = "blood"
+volume = 45000
+bottom = 0.34
+tap = 0.0
+flow = 900
+
+[[barrel]]
+model = 'DLC01\Clutter\LargeRainBarrel_Blood02.nif'
+liquid = "blood"
+volume = 45000
+bottom = 0.34
+tap = 0.0
+flow = 900
+
+# The brewing vat of the meaderies, on its hearth
+[[barrel]]
+model = 'Clutter\MeaderyBrewer01.nif'
+liquid = "ale"
+volume = 30000
+bottom = 0.43
+tap = 0.15
+flow = 600
+
+# The giant barrels of Sovngarde; the second mesh is the one Dynamic Things Alternative swaps in
+[[barrel]]
+model = 'Clutter\Sovngarde\SovLargeMeadBarrel01.nif'
+liquid = "ale"
+volume = 45000
+bottom = 0.03
+tap = 0.15
+flow = 900
+
+[[barrel]]
+model = 'Clutter\Sovngarde\dtaSovLargeMeadBarrel01.nif'
+liquid = "ale"
+volume = 45000
+bottom = 0.03
+tap = 0.15
+flow = 900
