@@ -39,14 +39,24 @@ namespace LeakyBarrels
 		std::erase_if(_holes, [&](const Hole& a_hole) { return !a_isPouring(a_hole.pour); });
 	}
 
-	bool Level::Open(const Hole& a_hole)
+	bool Level::Open(const Hole& a_hole, const Stop& a_stop)
 	{
 		if (_level - a_hole.height < kLeastHead) {
 			return false;
 		}
+		if (_holes.size() >= kMostHoles) {
+			const auto highest = std::ranges::max_element(_holes, {}, &Hole::height);
+			a_stop(highest->pour);
+			_holes.erase(highest);
+		}
 		_holes.push_back(a_hole);
 		Divide();
 		return true;
+	}
+
+	void Level::DropRefused()
+	{
+		std::erase_if(_holes, [](const Hole& a_hole) { return !a_hole.pour; });
 	}
 
 	// Lets the barrel run down in small steps. Every hole below the surface takes its part of

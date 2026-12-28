@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -10,7 +11,8 @@
 
 namespace LeakyBarrels
 {
-	inline constexpr float kLeastHead = 0.05f;  // liquid above a hole it takes to make a leak
+	inline constexpr float       kLeastHead = 0.05f;  // liquid above a hole it takes to make a leak
+	inline constexpr std::size_t kMostHoles = 4;      // running at once; PourFX lets 8 pours run in all
 
 	struct Hole
 	{
@@ -19,7 +21,7 @@ namespace LeakyBarrels
 		float        counted{ 0.0f };  // of that: what was taken off the level already
 		std::int32_t pour{ 0 };        // 0: not running yet
 
-		float point[3]{};  // world, the mouth
+		float point[3]{};  // the mouth, in the barrel's axes and game units
 		float normal[3]{};
 	};
 
@@ -27,6 +29,7 @@ namespace LeakyBarrels
 	{
 	public:
 		using IsPouring = std::function<bool(std::int32_t)>;
+		using Stop = std::function<void(std::int32_t)>;
 		using Poured = std::function<float(std::int32_t)>;  // millilitres; 0 once it has ended
 
 		// Where the liquid stands now. Nothing keeps track in between: the pours
@@ -39,8 +42,13 @@ namespace LeakyBarrels
 		void Settle(float a_volume, const IsPouring& a_isPouring, const Poured& a_poured);
 
 		// Adds a hole and divides what is above the holes between them. False: the liquid
-		// stands no higher than the hole, and nothing changed.
-		bool Open(const Hole& a_hole);
+		// stands no higher than the hole, and nothing changed. With kMostHoles running the
+		// highest closes for it: PourFX would end one of its own choice, and that would count
+		// as run dry.
+		bool Open(const Hole& a_hole, const Stop& a_stop);
+
+		// Forgets the holes that got no pour: what they were to let out stays in the barrel.
+		void DropRefused();
 
 		[[nodiscard]] float              Left() const { return _level; }
 		[[nodiscard]] std::vector<Hole>& Holes() { return _holes; }  // the ones that run

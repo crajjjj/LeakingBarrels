@@ -1,7 +1,10 @@
 #include "Leaks.h"
 
 #include "API/PourFXAPI.h"
+#include "Clock.h"
+#include "Ground.h"
 #include "Level.h"
+#include "Pools.h"
 #include "Settings.h"
 
 namespace LeakyBarrels::Leaks
@@ -12,7 +15,8 @@ namespace LeakyBarrels::Leaks
 		constexpr float        kProbe = 40.0f;       // game units before and behind the hit
 		constexpr float        kFacesUp = 0.7f;      // a hole in the lid does not run
 		constexpr float        kOutOfWood = 1.0f;    // game units from the surface to the mouth
-		constexpr std::int32_t kWorldSpace = 2;
+		constexpr float        kUnits = 70.0f;       // game units in a metre, as PourFX has it
+		constexpr std::int32_t kSourceSpace = 0;     // the hole goes where the barrel goes
 
 		struct PourFX
 		{
@@ -20,6 +24,7 @@ namespace LeakyBarrels::Leaks
 			decltype(&PourFX_Stop)      stop{ nullptr };
 			decltype(&PourFX_IsPouring) isPouring{ nullptr };
 			decltype(&PourFX_GetPoured) poured{ nullptr };
+			decltype(&PourFX_SetPuddles) setPuddles{ nullptr };
 		};
 		PourFX g_pourFX;
 
@@ -28,6 +33,13 @@ namespace LeakyBarrels::Leaks
 			Level level;
 			float volume{ 0.0f };
 			float tap{ 0.0f };
+			float height{ 0.0f };  // game units, of the vessel
+
+			// for a pool of oil
+			RE::ObjectRefHandle target;
+			bool                burns{ false };
+			bool                tried{ false };  // there is no place for one where it leaks now
+			float               pooled{ 1.0f };  // the level when the last one was laid
 		};
 
 		// The barrels that were hit, by reference; full again after a load. SKSE runs its
@@ -52,7 +64,7 @@ namespace LeakyBarrels::Leaks
 			pick.rayInput.enableShapeCollectionFilter = true;
 
 			RE::BSReadLockGuard guard(world->worldLock);
-			if (!world->PickObject(pick) || !pick.rayOutput.HasHit() ||
+			if (!world->PickObject(pick) || !pick.rayOutput.HasHit() || !pick.rayOutput.rootCollidable ||
 				RE::TESHavokUtilities::FindCollidableRef(*pick.rayOutput.rootCollidable) != &a_target) {
 				return std::nullopt;
 			}
@@ -77,34 +89,49 @@ namespace LeakyBarrels::Leaks
 			return a_bounds.boundMax.z <= a_bounds.boundMin.z;
 		}
 
-		// The bounds of the base, or of a static with the same mesh: a mod that swaps a barrel
-		// for its own may leave them at zero (Dynamic Things Alternative's blood barrels).
-		Bounds BoundsOf(const RE::TESBoundObject& a_base, const std::string& a_model)
+		// The bounds of a static with that mesh, zero if there is none.
+		Bounds BoundsOfStatic(const std::string& a_key)
 		{
 			auto* data = RE::TESDataHandler::GetSingleton();
-			if (!IsFlat(a_base.boundData) || !data) {
-				return a_base.boundData;
+			if (!data) {
+				return {};
 			}
-			const auto key = ModelKey(a_model);
 			for (const auto type : { RE::FormType::MovableStatic, RE::FormType::Static }) {
 				for (auto* form : data->GetFormArray(type)) {
 					// a movable static is one of these as well, and its form is that part of it
 					const auto* other = static_cast<RE::TESObjectSTAT*>(form);
-					if (other && !IsFlat(other->boundData) && other->GetModel() && ModelKey(other->GetModel()) == key) {
+					if (other && !IsFlat(other->boundData) && other->GetModel() && ModelKey(other->GetModel()) == a_key) {
 						return other->boundData;
 					}
 				}
 			}
-			return a_base.boundData;
+			return {};
+		}
+
+		// The bounds of the base, or of a static with the same mesh: a mod that swaps a barrel
+		// for its own may leave them at zero (Dynamic Things Alternative's blood barrels).
+		Bounds BoundsOf(const RE::TESBoundObject& a_base, const std::string& a_model)
+		{
+			if (!IsFlat(a_base.boundData)) {
+				return a_base.boundData;
+			}
+			// A load order has tens of thousands of statics: they are gone through once for a mesh.
+			static std::mutex                              lock;
+			static std::unordered_map<std::string, Bounds> known;
+			auto                                           key = ModelKey(a_model);
+			const std::scoped_lock                         guard(lock);
+			const auto                                     found = known.find(key);
+			if (found != known.end()) {
+				return found->second;
+			}
+			const auto bounds = BoundsOfStatic(key);
+			known.emplace(std::move(key), bounds);
+			return bounds;
 		}
 
 		// Where the barrel ends in world z, however it was placed: its bounds, turned with it.
-		std::optional<Extent> ExtentOf(const RE::TESObjectREFR& a_target, const Bounds& a_bounds)
+		std::optional<Extent> ExtentOf(const RE::NiTransform& a_world, const Bounds& a_bounds)
 		{
-			const auto* model = a_target.Get3D();
-			if (!model) {
-				return std::nullopt;
-			}
 			Extent extent{ std::numeric_limits<float>::max(), std::numeric_limits<float>::lowest() };
 			for (int corner = 0; corner < 8; ++corner) {
 				const RE::NiPoint3 local{
@@ -112,11 +139,46 @@ namespace LeakyBarrels::Leaks
 					static_cast<float>(corner & 2 ? a_bounds.boundMax.y : a_bounds.boundMin.y),
 					static_cast<float>(corner & 4 ? a_bounds.boundMax.z : a_bounds.boundMin.z)
 				};
-				const float z = (model->world * local).z;
+				const float z = (a_world * local).z;
 				extent.bottom = std::min(extent.bottom, z);
 				extent.top = std::max(extent.top, z);
 			}
 			return extent.top - extent.bottom > 1.0f ? std::optional(extent) : std::nullopt;
+		}
+	}
+
+	namespace
+	{
+		// Metres a second out of a hole: what stands above it drives it.
+		float SpeedOf(float a_head, float a_height)
+		{
+			return std::max(std::sqrt(2.0f * kGravity * std::max(a_head, 0.0f) * a_height * RE::bhkWorld::GetWorldScale()), 0.3f);
+		}
+
+		// Holes are kept in the barrel's own axes, as PourFX takes them.
+		RE::NiPoint3 AsPoint(const float (&a_values)[3]) { return { a_values[0], a_values[1], a_values[2] }; }
+
+		bool LayPool(RE::TESObjectREFR& a_barrel, const std::vector<Hole>& a_holes, float a_level, float a_height, float a_uneven)
+		{
+			const RE::NiPointer<RE::NiAVObject> model(a_barrel.Get3D());
+			auto*                               cell = a_barrel.GetParentCell();
+			if (!model || !cell || !cell->IsAttached()) {
+				return false;
+			}
+			const auto cast = Ground::In(*cell, &a_barrel);
+			for (const auto& hole : a_holes) {
+				const auto mouth = model->world.translate + model->world.rotate * AsPoint(hole.point);
+				const auto along = model->world.rotate * AsPoint(hole.normal);
+				const auto spot = Landing({ mouth.x, mouth.y, mouth.z }, { along.x, along.y, along.z }, SpeedOf(a_level - hole.height, a_height) * kUnits, cast);
+				if (!spot) {
+					logger::info("{:08X}: the oil lands on no floor; no pool", a_barrel.GetFormID());
+				} else if (!IsLevel(*spot, a_uneven, cast)) {
+					logger::info("{:08X}: the floor at ({:.1f}, {:.1f}, {:.1f}) is uneven; no pool", a_barrel.GetFormID(), spot->x, spot->y, spot->z);
+				} else if (Pools::Lay(a_barrel, *cell, *spot)) {
+					return true;
+				}
+			}
+			return false;
 		}
 	}
 
@@ -131,7 +193,8 @@ namespace LeakyBarrels::Leaks
 			return a_function != nullptr;
 		};
 		return find(g_pourFX.pour, "PourFX_PourEx") && find(g_pourFX.stop, "PourFX_Stop") &&
-		       find(g_pourFX.isPouring, "PourFX_IsPouring") && find(g_pourFX.poured, "PourFX_GetPoured");
+		       find(g_pourFX.isPouring, "PourFX_IsPouring") && find(g_pourFX.poured, "PourFX_GetPoured") &&
+		       find(g_pourFX.setPuddles, "PourFX_SetPuddles");
 	}
 
 	void Reset()
@@ -147,8 +210,61 @@ namespace LeakyBarrels::Leaks
 		if (found == g_barrels.end()) {
 			return false;
 		}
-		const auto& [level, volume, tap] = found->second;
-		return level.Now(volume, g_pourFX.isPouring, g_pourFX.poured) <= tap;
+		const auto& leaking = found->second;
+		return leaking.level.Now(leaking.volume, g_pourFX.isPouring, g_pourFX.poured) <= leaking.tap;
+	}
+
+	bool Tick()
+	{
+		const auto settings = Settings::Get();
+		if (!settings->pools) {
+			return false;
+		}
+		struct Due
+		{
+			RE::FormID          barrel;
+			RE::ObjectRefHandle target;
+			std::vector<Hole>   holes;
+			float               level;
+			float               height;
+		};
+		std::vector<Due> dues;
+		bool             waiting = false;
+		{
+			const std::scoped_lock lock(g_lock);
+			for (auto& [id, leaking] : g_barrels) {
+				const auto& holes = leaking.level.Holes();
+				if (!leaking.burns || leaking.tried || holes.empty()) {
+					continue;
+				}
+				const float level = leaking.level.Now(leaking.volume, g_pourFX.isPouring, g_pourFX.poured);
+				if ((leaking.pooled - level) * leaking.volume >= settings->poolAfter && !Pools::Has(id)) {
+					dues.push_back({ id, leaking.target, holes, level, leaking.height });
+				} else {
+					waiting |= std::ranges::any_of(holes, [](const Hole& a_hole) { return g_pourFX.isPouring(a_hole.pour); });
+				}
+			}
+		}
+		for (auto& due : dues) {
+			std::ranges::sort(due.holes, {}, &Hole::height);  // the lowest runs longest
+			const auto target = due.target.get();
+			const bool laid = target && LayPool(*target, due.holes, due.level, due.height, settings->poolUneven);
+
+			const std::scoped_lock lock(g_lock);
+			const auto             found = g_barrels.find(due.barrel);
+			if (found == g_barrels.end()) {
+				continue;
+			}
+			found->second.tried = !laid;
+			if (laid) {
+				found->second.pooled = due.level;
+				for (const auto& hole : found->second.level.Holes()) {
+					g_pourFX.setPuddles(hole.pour, false);  // it lands in the pool from now on
+				}
+				waiting = true;
+			}
+		}
+		return waiting;
 	}
 
 	void Open(const Hit& a_hit)
@@ -162,51 +278,84 @@ namespace LeakyBarrels::Leaks
 		// by mesh, not by form: base object swaps replace the form and keep the mesh
 		const auto*       model = skyrim_cast<RE::TESModel*>(base);
 		const std::string path = model && model->GetModel() ? model->GetModel() : "";
-		const auto*       barrel = settings->Find(path);
+		auto              found = settings->Find(path, base->GetName());
 		if (settings->debugLog) {
-			logger::info("arrow hit {:08X} (base {:08X}, \"{}\"): {}", target->GetFormID(), base->GetFormID(), path, barrel ? "a barrel" : "not listed");
+			logger::info("arrow hit {:08X} (base {:08X}, \"{}\"): {}", target->GetFormID(), base->GetFormID(), path, found.why);
 		}
-		if (!barrel) {
+		if (!found.barrel) {
 			return;
 		}
+		auto& barrel = *found.barrel;
+
+		// One look at the model for all that follows: this need not be the main thread, and the
+		// game may take the 3D away meanwhile.
+		const RE::NiPointer<RE::NiAVObject> model3D(target->Get3D());
+		if (!model3D) {
+			logger::warn("{:08X}: no 3D; no leak", target->GetFormID());
+			return;
+		}
+		const auto world = model3D->world;
 
 		// The game gives the surface normal when its ray found the hit, and the arrow's
 		// reversed velocity, hundreds of units long, when a swept shape did.
 		RE::NiPoint3 normal = a_hit.against;
 		const float  length = normal.Unitize();
 		const char*  source = "engine";
-		if (!(length > 0.9f && length < 1.1f)) {
-			const auto found = NormalByRay(*target, a_hit.point + normal * kProbe, a_hit.point - normal * kProbe);
-			source = found ? "ray" : "flight";
-			normal = found.value_or(normal);
-		}
-
-		const auto extent = ExtentOf(*target, BoundsOf(*base, path));
-		if (!extent) {
-			logger::warn("{:08X}: no 3D or no bounds; no leak", target->GetFormID());
+		if (!std::isfinite(length) || length <= 0.0f || !std::isfinite(a_hit.point.x + a_hit.point.y + a_hit.point.z)) {
+			logger::warn("{:08X}: the game gave no place or direction for the hit; no leak", target->GetFormID());
 			return;
 		}
-		const float bottom = std::lerp(extent->bottom, extent->top, barrel->bottom);
+		if (!(length > 0.9f && length < 1.1f)) {
+			const auto surface = NormalByRay(*target, a_hit.point + normal * kProbe, a_hit.point - normal * kProbe);
+			source = surface ? "ray" : "flight";
+			normal = surface.value_or(normal);
+		}
+
+		const auto bounds = BoundsOf(*base, path);
+		const auto extent = ExtentOf(world, bounds);
+		if (!extent) {
+			logger::warn("{:08X}: no bounds; no leak", target->GetFormID());
+			return;
+		}
+		if (barrel.volume <= 0.0f) {
+			const float scale = world.scale;
+			const auto  side = [scale](std::int16_t a_from, std::int16_t a_to) { return static_cast<float>(a_to - a_from) * scale; };
+			const float width = side(bounds.boundMin.x, bounds.boundMax.x);
+			const float depth = side(bounds.boundMin.y, bounds.boundMax.y);
+			const float tall = side(bounds.boundMin.z, bounds.boundMax.z);
+			if (!IsVessel(width, depth, tall)) {
+				logger::info("{:08X} is {:.0f} x {:.0f} x {:.0f}, too flat for a barrel: no leak", target->GetFormID(), width, depth, tall);
+				return;
+			}
+			barrel.volume = VolumeOf(width, depth, tall);
+			barrel.flow = FlowOf(barrel.volume);
+		}
+		const float bottom = std::lerp(extent->bottom, extent->top, barrel.bottom);
 		const float height = extent->top - bottom;
-		if (a_hit.point.z < bottom && barrel->bottom > 0.0f) {
+		if (a_hit.point.z < bottom && barrel.bottom > 0.0f) {
 			logger::info("{:08X} hit at height {:.1f}, below the vessel, which starts at {:.1f}: no leak", target->GetFormID(), a_hit.point.z, bottom);
 			return;
 		}
-		const auto  mouth = a_hit.point + normal * kOutOfWood;
+		const auto  inward = world.rotate.Transpose();
+		const auto  mouth = inward * (a_hit.point + normal * kOutOfWood - world.translate);
+		const auto  along = inward * normal;
 		const Hole  hole{
 			.height = std::clamp((a_hit.point.z - bottom) / height, 0.0f, 1.0f),
 			.point = { mouth.x, mouth.y, mouth.z },
-			.normal = { normal.x, normal.y, normal.z }
+			.normal = { along.x, along.y, along.z }
 		};
 
 		const std::scoped_lock lock(g_lock);
 		auto&                  leaking = g_barrels[target->GetFormID()];
 		auto&                  level = leaking.level;
-		leaking.volume = barrel->volume;
-		leaking.tap = barrel->tap;
-		level.Settle(barrel->volume, g_pourFX.isPouring, g_pourFX.poured);
+		leaking.volume = barrel.volume;
+		leaking.tap = barrel.tap;
+		leaking.height = height;
+		leaking.target = a_hit.target;
+		leaking.burns = barrel.burns;
+		level.Settle(barrel.volume, g_pourFX.isPouring, g_pourFX.poured);
 		const float left = level.Left();
-		const bool  runs = normal.z < kFacesUp && level.Open(hole);
+		const bool  runs = normal.z < kFacesUp && level.Open(hole, g_pourFX.stop);
 		logger::info("{:08X} hit at ({:.1f}, {:.1f}, {:.1f}), vector length {:.2f}, normal ({:.2f}, {:.2f}, {:.2f}) from {}; hole at {:.0f}% of the height, liquid at {:.0f}%: {}",
 			target->GetFormID(), a_hit.point.x, a_hit.point.y, a_hit.point.z, length, normal.x, normal.y, normal.z, source, hole.height * 100.0f, left * 100.0f,
 			runs ? "it leaks" : "no leak");
@@ -220,18 +369,27 @@ namespace LeakyBarrels::Leaks
 			if (open.pour) {
 				g_pourFX.stop(open.pour);
 			}
-			// what stands above a hole drives it
 			const float head = std::max(left - open.height, 0.0f);
-			const float speed = std::max(std::sqrt(2.0f * kGravity * head * height * RE::bhkWorld::GetWorldScale()), 0.3f);
-			const float flow = barrel->flow * std::sqrt(head);
-			const float volume = barrel->volume * open.share;
-			open.pour = flow > 0.0f && volume > 0.0f ? g_pourFX.pour(target.get(), "", barrel->liquid.c_str(), flow, 0.0f, volume, speed, kWorldSpace,
+			const float speed = SpeedOf(head, height);
+			const float flow = barrel.flow * std::sqrt(head);
+			const float volume = barrel.volume * open.share;
+			open.pour = flow > 0.0f && volume > 0.0f ? g_pourFX.pour(target.get(), "", barrel.liquid.c_str(), flow, 0.0f, volume, speed, kSourceSpace,
 														   open.normal[0], open.normal[1], open.normal[2], open.point[0], open.point[1], open.point[2]) :
 			                                           0;
 			logger::info("  hole at {:.0f}%: {}", open.height * 100.0f,
-				open.pour ? std::format("pour {}, {:.0f} ml of {} at {:.0f} ml/s, {:.1f} m/s", open.pour, volume, barrel->liquid, flow, speed) :
-				flow > 0.0f && volume > 0.0f ? "PourFX refused the pour"s :
+				open.pour ? std::format("pour {}, {:.0f} ml of {} at {:.0f} ml/s, {:.1f} m/s", open.pour, volume, barrel.liquid, flow, speed) :
+				flow > 0.0f && volume > 0.0f ? std::format("PourFX refused to pour \"{}\", see PourFX.log; the barrel keeps it", barrel.liquid) :
 											   "run dry"s);
+		}
+		level.DropRefused();
+		if (leaking.burns && settings->pools && !level.Holes().empty()) {
+			leaking.tried = false;
+			if (Pools::Has(target->GetFormID())) {
+				for (const auto& open : level.Holes()) {
+					g_pourFX.setPuddles(open.pour, false);
+				}
+			}
+			Clock::Start();
 		}
 	}
 }

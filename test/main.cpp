@@ -1,10 +1,19 @@
-// Runs src/Level against a stand-in for PourFX that drains the way its Schedule does.
+// Runs src/Level against a stand-in for PourFX that drains the way its Schedule does, and
+// src/Spot against floors made up here. src/Kinds and src/Settings read the shipped settings.
+// With a file of "mesh<tab>name<tab>width<tab>depth<tab>height" lines it says what each of them is taken for.
 
+#include "Kinds.h"
 #include "Level.h"
+#include "Settings.h"
+#include "Spot.h"
 
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <functional>
 #include <map>
+#include <sstream>
+#include <vector>
 
 using namespace LeakyBarrels;
 
@@ -28,12 +37,13 @@ namespace
 		float flow, volume, left;
 	};
 
-	struct Barrel
+	struct Drained
 	{
 		Level                         level;
 		std::map<std::int32_t, Pour>  pours;
 		std::int32_t                  last{ 0 };
 		float                         total{ 0.0f };  // everything that came out
+		bool                          refuses{ false };
 
 		void Run(float a_seconds)
 		{
@@ -61,23 +71,179 @@ namespace
 			const float left = level.Left();
 			Hole        hole;
 			hole.height = a_height;
-			if (!level.Open(hole)) {
+			if (!level.Open(hole, [&](std::int32_t a_pour) { pours.erase(a_pour); })) {
 				return false;
 			}
 			for (auto& open : level.Holes()) {
 				pours.erase(open.pour);
+				if (refuses) {
+					open.pour = 0;
+					continue;
+				}
 				open.pour = ++last;
 				pours[last] = { kFlow * std::sqrt(std::max(left - open.height, 0.0f)), kVolume * open.share, kVolume * open.share };
 			}
+			level.DropRefused();
 			return true;
 		}
 	};
+
+	// A floor by its height, and what is not floor: walls and a crate, as boxes.
+	struct Box
+	{
+		Point low, high;
+		bool  fixed{ true };
+	};
+
+	struct Room
+	{
+		std::function<float(float, float)> floor;
+		std::vector<Box>                   boxes;
+		float                              water{ -1e9f };
+
+		std::optional<Found> Look(const Point& a_from, const Point& a_to, bool a_onlyFixed) const
+		{
+			constexpr int kSteps = 1000;
+			for (int i = 1; i <= kSteps; ++i) {
+				const float t = static_cast<float>(i) / kSteps;
+				const Point p{ std::lerp(a_from.x, a_to.x, t), std::lerp(a_from.y, a_to.y, t), std::lerp(a_from.z, a_to.z, t) };
+				if (p.z <= water) {
+					return Found{ p, 0.0f, true };
+				}
+				for (const auto& box : boxes) {
+					if ((box.fixed || !a_onlyFixed) && p.x >= box.low.x && p.x <= box.high.x && p.y >= box.low.y && p.y <= box.high.y && p.z >= box.low.z && p.z <= box.high.z) {
+						return Found{ p, p.z > box.high.z - 1.0f ? 1.0f : 0.0f, box.fixed };
+					}
+				}
+				const float height = floor(p.x, p.y);
+				if (p.z <= height) {
+					const float dx = floor(p.x + 0.5f, p.y) - floor(p.x - 0.5f, p.y);
+					const float dy = floor(p.x, p.y + 0.5f) - floor(p.x, p.y - 0.5f);
+					return Found{ { p.x, p.y, height }, 1.0f / std::sqrt(1.0f + dx * dx + dy * dy), true };
+				}
+			}
+			return std::nullopt;
+		}
+
+		Cast Eyes() const
+		{
+			return [this](const Point& a_from, const Point& a_to, bool a_onlyFixed) { return Look(a_from, a_to, a_onlyFixed); };
+		}
+
+		bool Holds(float a_x = 0.0f, float a_y = 0.0f) const { return IsLevel({ a_x, a_y, floor(a_x, a_y) }, 5.0f, Eyes()); }
+	};
 }
 
-int main()
+namespace
 {
+	int List(const Settings& a_settings, const char* a_file)
 	{
-		Barrel barrel;
+		std::ifstream file(a_file);
+		for (std::string line; std::getline(file, line);) {
+			std::istringstream row(line);
+			std::string        mesh, name;
+			float              width{}, depth{}, height{};
+			std::getline(row, mesh, '\t');
+			std::getline(row, name, '\t');
+			row >> width >> depth >> height;
+			const auto found = a_settings.Find(mesh, name);
+			if (found.why == "not a barrel") {
+				continue;
+			}
+			const bool  listed = found.barrel && found.barrel->volume > 0.0f;
+			const bool  flat = found.barrel && !listed && !IsVessel(width, depth, height);
+			const float volume = !found.barrel || flat ? 0.0f : listed ? found.barrel->volume : VolumeOf(width, depth, height);
+			std::printf("%-6s %6.0f ml  %s  \"%s\"  %s\n", volume > 0.0f ? found.barrel->liquid.c_str() : "-", volume, mesh.c_str(), name.c_str(), flat ? "too flat" : found.why.c_str());
+		}
+		return 0;
+	}
+}
+
+int main(int a_count, char** a_arguments)
+{
+	Settings::Load("dist/SKSE/Plugins/LeakyBarrels.toml");
+	const auto settings = Settings::Get();
+	if (a_count > 1) {
+		return List(*settings, a_arguments[1]);
+	}
+	{
+		Check(Fits("meadbarrel01", "*meadbarrel*") && Fits("a", "a") && Fits("", "*") && Fits("xaxab", "*ab"), "patterns that fit");
+		Check(!Fits("meadbarrel01", "*meadbarrel") && !Fits("ab", "a") && !Fits("a", "") && !Fits("kolskeggr", "*keg"), "and that do not");
+		Check(HasWord("ale barrel", "ale") && HasWord("barrel of ale", "ale") && HasWord("mead-barrel (2)", "mead"), "words of a name");
+		Check(!HasWord("whale barrel", "ale") && !HasWord("barrel of meat", "mead") && !HasWord("ales", "ale") && !HasWord("\xC3\xA9" "ale", "ale"), "not inside others");
+		Check(FileOf("BSCyrodiil\\Clutter/barset\\Keg01.NIF") == "keg01" && FileOf("barrel_broken_2") == "barrel_broken_2", "the file of a path");
+	}
+	{
+		const auto liquid = [&](const char* a_model, const char* a_name = "") {
+			const auto found = settings->Find(a_model, a_name);
+			return found.barrel ? found.barrel->liquid : "-"s;
+		};
+		Check(settings->enabled && settings->detection.enabled && settings->barrels.size() == 16 && settings->detection.kinds.size() == 7, "the shipped settings are read");
+		Check(liquid("Clutter\\Meadery\\MeadBarrel01.nif") == "ale" && liquid("meshes/clutter/meadery/meadbarrel01.nif", "Mead Barrel") == "ale", "a listed barrel");
+		Check(liquid("Clutter\\Meadery\\MeadBarrel01.nif", "Wine Barrel") == "wine" && liquid("Clutter\\Meadery\\MeadBarrel01.nif", "Water Casket") == "water", "its name picks another liquid");
+		Check(liquid("Clutter\\OilBarrel\\BFXOilBarrelOpen01.nif", "Water Vat") == "oil", "but only where the settings let it");
+		Check(settings->Find("Clutter\\Meadery\\MeadBarrel01.nif", "Wine Barrel").barrel->volume == 6000.0f, "and the size stays as listed");
+		Check(liquid("Clutter\\Barrel01.nif", "Black-Briar Mead Barrel") == "ale" && liquid("x\\barrel02_fixed.nif", "Wine Barrel") == "wine", "an ordinary mesh with a name");
+		Check(liquid("Clutter\\Barrel01.nif", "Barrel") == "-" && liquid("clutter\\custom_barrels\\barrel_full_3.nif", "Barrel of Meat") == "-", "loot stays dry");
+		Check(liquid("other\\MeadBarrel01.nif") == "ale" && liquid("Clutter\\BreweryCaskLargeClosed01.nif") == "ale" && liquid("a\\06-LargeRainBarrel01.nif") == "water", "a mesh of another mod");
+		const auto oil = settings->Find("RXB\\bfxoilbarrelclosed01.nif", "Oil Barrel");
+		Check(oil.barrel && oil.barrel->liquid == "oil" && oil.barrel->burns, "its oil burns");
+		Check(liquid("a\\MeadBarrel_Blood.nif") == "blood", "blood before mead");
+		Check(liquid("a\\MeadBarrelFurniture.nif", "MeadBarrel") == "-" && liquid("a\\mead_barrel_broken.nif") == "-", "furniture and broken ones hold nothing");
+		Check(liquid("Clutter\\Bottle.nif", "Alto Wine") == "-" && liquid("architecture\\kolskeggrwinehouse.nif") == "-", "a bottle or a house is no barrel");
+		auto plain = settings->detection;
+		plain.plain = "water";
+		Check(Detect(plain, "Clutter\\Barrel01.nif", "Barrel").liquid == "water" && Detect(plain, "a\\CactusGiantBarrel01.nif", "").liquid.empty(), "with plain set ordinary ones leak, a cactus does not");
+		plain.enabled = false;
+		Check(Detect(plain, "other\\MeadBarrel01.nif", "Mead Barrel").liquid.empty(), "off is off");
+	}
+	{
+		Check(Near(VolumeOf(40, 50, 44), 6000, 1) && Near(FlowOf(6000), 250, 1), "the size of the small mead barrel gives its volume");
+		Check(Near(VolumeOf(289, 389, 302), 45000, 5000) && Near(FlowOf(45000), 900, 50), "and that of the giant one");
+		Check(VolumeOf(4, 4, 6) >= 500 && VolumeOf(9000, 9000, 9000) <= 60000, "within limits");
+		Check(!IsVessel(240, 240, 0) && !IsVessel(240, 240, 15) && IsVessel(284, 284, 161) && IsVessel(40, 50, 44), "a water surface is no barrel");
+	}
+	{
+		const auto flat = [](float, float) { return 0.0f; };
+		Room       room{ flat, {} };
+		Check(room.Holds(), "a pool lies on a level floor");
+		const auto spot = Landing({ 0.0f, 0.0f, 14.0f }, { 1.0f, 0.0f, 0.0f }, 210.0f, room.Eyes());  // 20 cm up at 3 m/s
+		Check(spot && Near(spot->x, 42.4f, 1.5f) && Near(spot->z, 0.0f, 0.5f), "a stream lands where it has to");
+
+		room.floor = [](float a_x, float) { return std::sin(a_x * 0.1f) * 2.0f; };
+		Check(room.Holds(), "and on planks and flagstones");
+		room.floor = [](float a_x, float) { return a_x > 60.0f ? 14.0f * std::ceil((a_x - 60.0f) / 25.0f) : 0.0f; };
+		Check(!room.Holds(), "not at the foot of stairs");
+		room.floor = [](float a_x, float) { return 14.0f * std::floor(a_x / 25.0f); };
+		Check(!room.Holds(12.0f), "nor on them");
+		room.floor = [](float a_x, float) { return a_x * 0.15f; };
+		Check(!room.Holds(), "not on a slope");
+		room.floor = [](float a_x, float) { return a_x * 0.02f; };
+		Check(room.Holds(), "one you cannot see does not count");
+		room.floor = [](float a_x, float) { return a_x > 70.0f ? -300.0f : 0.0f; };
+		Check(!room.Holds(), "not at the edge of a ledge");
+		room.floor = [](float a_x, float a_y) { return 9.0f * std::sin(a_x * 0.05f) * std::cos(a_y * 0.05f); };
+		Check(!room.Holds(), "not on rough ground");
+		room.floor = [](float a_x, float a_y) { return std::hypot(a_x - 60.0f, a_y) < 25.0f ? 12.0f : 0.0f; };
+		Check(!room.Holds(), "not over a rock");
+		room.floor = flat;
+
+		room.boxes = { { { 50.0f, -500.0f, -10.0f }, { 60.0f, 500.0f, 200.0f } } };
+		Check(room.Holds(), "a wall beside it is no hindrance");
+		room.boxes.push_back({ { -60.0f, -500.0f, -10.0f }, { -50.0f, 500.0f, 200.0f } });
+		Check(!room.Holds(), "a gap too narrow for it is");
+
+		room.boxes = { { { 20.0f, -20.0f, 0.0f }, { 60.0f, 20.0f, 40.0f }, false } };
+		Check(room.Holds(), "clutter stands in it");
+		const auto below = Landing({ 0.0f, 0.0f, 14.0f }, { 1.0f, 0.0f, 0.0f }, 210.0f, room.Eyes());
+		Check(below && below->x < 20.0f && below->x > 10.0f && Near(below->z, 0.0f, 0.5f), "a crate in the way: it lands in front of it");
+
+		room.boxes.clear();
+		room.water = 5.0f;
+		Check(!Landing({ 0.0f, 0.0f, 14.0f }, { 1.0f, 0.0f, 0.0f }, 210.0f, room.Eyes()), "none on water");
+	}
+	{
+		Drained barrel;
 		Check(!barrel.Shoot(0.97f), "a hole at the very top of a full barrel does not leak");
 		Check(barrel.Shoot(0.5f), "a hole half way up leaks");
 		barrel.Run(200.0f);
@@ -93,7 +259,7 @@ int main()
 		Check(!barrel.Shoot(0.0f) && !barrel.Shoot(0.01f) && !barrel.Shoot(0.5f), "an empty barrel leaks nowhere");
 	}
 	{
-		Barrel one, two;
+		Drained one, two;
 		one.Shoot(0.0f);
 		two.Shoot(0.0f);
 		two.Run(5.0f);
@@ -110,18 +276,19 @@ int main()
 		Check(!two.Shoot(0.0f), "after which it is empty");
 	}
 	{
-		Barrel barrel;
+		Drained barrel;
 		barrel.Shoot(0.1f);
 		for (int i = 0; i < 10; ++i) {
 			barrel.Run(1.0f);
 			barrel.Shoot(0.15f + 0.05f * static_cast<float>(i % 7));
 		}
+		Check(barrel.pours.size() <= kMostHoles && barrel.level.Holes().size() <= kMostHoles, "eleven arrows, no more pours than PourFX lets run");
 		Check(barrel.total + 0.1f * kVolume <= kVolume * 1.01f, "eleven arrows never pour more than there is");
 		barrel.Run(200.0f);
 		Check(Near(barrel.total, 0.9f * kVolume, 60.0f), "they drain it to the lowest hole, no farther");
 	}
 	{
-		Barrel barrel;
+		Drained barrel;
 		barrel.Shoot(0.4f);
 		barrel.Run(2.0f);
 		barrel.pours.clear();
@@ -131,7 +298,7 @@ int main()
 	}
 	{
 		// seen in game 2026-12-27: arrows above the liquid of a leaking barrel
-		Barrel barrel;
+		Drained barrel;
 		barrel.Shoot(0.45f);
 		barrel.Run(16.0f);
 		for (int i = 0; i < 5; ++i) {
@@ -140,6 +307,18 @@ int main()
 		}
 		barrel.Settle();
 		Check(Near(barrel.level.Left(), 1.0f - barrel.total / kVolume, 0.01f), "and does not take the same liquid off twice");
+	}
+	{
+		// seen in game 2026-12-28: PourFX knew no blood, and the barrel counted as drained
+		Drained barrel;
+		barrel.refuses = true;
+		barrel.Shoot(0.2f);
+		barrel.Settle();
+		Check(Near(barrel.level.Left(), 1.0f, 0.001f), "a pour that is refused takes nothing out");
+		barrel.refuses = false;
+		Check(barrel.Shoot(0.4f), "and the barrel leaks once it is not");
+		barrel.Run(200.0f);
+		Check(Near(barrel.total, 0.6f * kVolume, 60.0f), "down to that hole");
 	}
 	std::printf(g_failed ? "%d failed\n" : "all passed\n", g_failed);
 	return g_failed ? 1 : 0;

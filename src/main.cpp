@@ -1,5 +1,6 @@
 #include "Hooks.h"
 #include "Leaks.h"
+#include "Pools.h"
 #include "Settings.h"
 
 namespace
@@ -37,6 +38,9 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	if (!messaging || !messaging->RegisterListener(OnMessage)) {
 		logger::error("could not register the SKSE message listener; the plugin stays off");
 		return false;
+	}
+	if (const auto* saves = SKSE::GetSerializationInterface()) {
+		LeakyBarrels::Pools::Register(*saves);
 	}
 	return true;
 }

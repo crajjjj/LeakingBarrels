@@ -33,7 +33,7 @@ subs:
       - name: kind
         type: string
         default: rain
-        help: mead, blood, rain, bloodrain, vat or sovngarde
+        help: mead, blood, rain, bloodrain, vat, sovngarde, oil, cask, named, plain (dry), wine or keg (both from Bruma)
       - name: distance
         type: float
         default: 450

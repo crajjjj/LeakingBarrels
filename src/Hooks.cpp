@@ -18,7 +18,13 @@ namespace LeakyBarrels::Hooks
 				if (impact && a_ref && !a_ref->IsActor()) {
 					// out of the projectile update, which may hold the physics world
 					if (auto* tasks = SKSE::GetTaskInterface()) {
-						tasks->AddTask([hit = Leaks::Hit{ a_ref->GetHandle(), a_location, a_against }]() { Leaks::Open(hit); });
+						tasks->AddTask([hit = Leaks::Hit{ a_ref->GetHandle(), a_location, a_against }]() {
+							try {
+								Leaks::Open(hit);
+							} catch (const std::exception& error) {
+								logger::error("a hit failed: {}", error.what());
+							}
+						});
 					}
 				}
 				return impact;

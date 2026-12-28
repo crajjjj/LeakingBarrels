@@ -35,8 +35,25 @@ String Function Put(String kind, Float distance, Float height, Float turn) globa
 		id = 0x0006068F
 		swapped = 0x0000085B
 		height = height + 155.0 ; its origin is its middle
+	ElseIf kind == "oil"
+		id = 0x000EEE06
+	ElseIf kind == "cask"
+		id = 0x0007F871
+		swapped = 0x00000827
+		height = height + 26.0
+	ElseIf kind == "named" ; an ordinary barrel, told by its name "Mead Barrel"
+		id = 0x0008836B
+	ElseIf kind == "plain"
+		id = 0x0008771D
+	ElseIf kind == "wine"
+		id = 0x0018916C
+		plugin = "BSHeartland.esm"
+	ElseIf kind == "keg"
+		id = 0x0010523F
+		plugin = "BSHeartland.esm"
+		height = height + 68.0
 	Else
-		Return "No such kind. Try mead, blood, rain, bloodrain, vat or sovngarde."
+		Return "No such kind. Try mead, blood, rain, bloodrain, vat, sovngarde, oil, cask, named, plain, wine or keg."
 	EndIf
 	Form base
 	If swapped && Game.IsPluginInstalled("Dynamic Things Alternative.esp")

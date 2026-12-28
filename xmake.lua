@@ -1,7 +1,7 @@
 set_xmakever("3.0.0")  -- the commonlibsse-ng submodule requires 3.0
 
 PROJECT_NAME = "LeakyBarrels"
-PROJECT_VERSION = "0.0.1"
+PROJECT_VERSION = "0.0.2"
 PROJECT_AUTHOR = "crajjjj"
 
 set_project(PROJECT_NAME)
@@ -92,10 +92,14 @@ target("release")
     end)
 target_end()
 
--- The liquid level's tests, no game needed: xmake build leveltest && xmake run leveltest
+-- The tests of the liquid level, of where a pool may lie and of the shipped settings, no game
+-- needed: xmake build leveltest && xmake run leveltest
 target("leveltest")
     set_kind("binary")
     set_default(false)
-    add_files("test/main.cpp", "src/Level.cpp")
-    add_includedirs("src")
+    add_files("test/main.cpp", "src/Level.cpp", "src/Spot.cpp", "src/Kinds.cpp", "src/Settings.cpp")
+    add_includedirs("src", "test")
+    add_packages("toml++")
+    add_forceincludes("NoGame.h")  -- in place of src/PCH.h
+    set_rundir("$(projectdir)")
 target_end()
