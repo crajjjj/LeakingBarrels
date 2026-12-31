@@ -1,4 +1,4 @@
-# Leaky Barrels (prototype)
+# Leaky Barrels
 
 Shoot a barrel with an arrow or a bolt and it leaks where you hit it: mead barrels, the blood
 barrels of Castle Volkihar, large rain barrels, brewing vats, oil barrels and the giant barrels of Sovngarde. The lower the
