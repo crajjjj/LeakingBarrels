@@ -1,5 +1,13 @@
 # Leaky Barrels
 
+<p align="center">
+  <a href="https://github.com/crajjjj/LeakingBarrels/releases/latest"><img src="https://img.shields.io/github/v/release/crajjjj/LeakingBarrels?label=release" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Skyrim-SE%2FAE%2FVR-orange" alt="Skyrim SE/AE/VR">
+  <img src="https://img.shields.io/badge/plugin-SKSE%20(CommonLibSSE--NG)-8A2BE2" alt="SKSE plugin">
+  <a href="https://github.com/crajjjj/PourFX"><img src="https://img.shields.io/badge/needs-PourFX%200.1.1%2B-1f6feb" alt="Needs PourFX 0.1.1+"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License: GPL-3.0"></a>
+</p>
+
 Shoot a barrel with an arrow or a bolt and it leaks where you hit it: mead barrels, the blood
 barrels of Castle Volkihar, large rain barrels, brewing vats, oil barrels and the giant barrels of Sovngarde. The lower the
 hole, the harder and longer it runs. A barrel runs down to its lowest hole: an arrow above
