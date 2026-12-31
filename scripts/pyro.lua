@@ -30,9 +30,10 @@ function main()
     end
     os.cp(path.join(os.projectdir(), "papyrus", "Source", "*.psc"), src_out)
 
-    -- the archive ships GPL code, so it carries the license
+    -- the archive ships GPL code, so it carries the license and the notice
     local plugins = path.join(os.projectdir(), "dist", "SKSE", "Plugins")
     os.cp(path.join(os.projectdir(), "LICENSE"), path.join(plugins, "LeakyBarrels-LICENSE.txt"))
+    os.cp(path.join(os.projectdir(), "NOTICE.txt"), path.join(plugins, "LeakyBarrels-NOTICE.txt"))
     os.cp(path.join(os.projectdir(), "README.md"), path.join(plugins, "LeakyBarrels-README.txt"))
 
     os.execv(pyro, {

@@ -46,4 +46,18 @@ Not in yet: melee weapons, spells, levels kept in the save, filling a bottle at 
     xmake build leveltest && xmake run leveltest    # the liquid level, the pools and the shipped settings, no game needed
     xmake build release        # DLL, scripts, Release\LeakyBarrels-<version>.zip
 
-GPL-3.0. The ray cast in `src/Leaks.cpp` follows OStrands by LeonVanWinkle (Saint), GPL-3.0.
+## License
+
+LeakyBarrels, Copyright (C) 2026 crajjjj. Source code: https://github.com/crajjjj/LeakingBarrels
+
+LeakyBarrels is free software: you can redistribute it and/or modify it under the terms
+of the GNU General Public License, version 3, as published by the Free Software
+Foundation. It is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. The full license is in LICENSE (LeakyBarrels-LICENSE.txt in the mod
+archive).
+
+The ray casts in `src/Leaks.cpp` and `src/Ground.cpp` follow OStrands by LeonVanWinkle
+(Saint), GPL-3.0. The DLL links CommonLibSSE-NG (GPL-3.0-or-later, with a modding and a
+linking exception), spdlog (MIT), rapidcsv (BSD 3-Clause) and toml++ (MIT). NOTICE.txt
+(LeakyBarrels-NOTICE.txt in the mod archive) names them and carries their license texts.

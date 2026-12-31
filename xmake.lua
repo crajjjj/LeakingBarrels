@@ -1,7 +1,7 @@
 set_xmakever("3.0.0")  -- the commonlibsse-ng submodule requires 3.0
 
 PROJECT_NAME = "LeakyBarrels"
-PROJECT_VERSION = "0.0.2"
+PROJECT_VERSION = "0.0.3"
 PROJECT_AUTHOR = "crajjjj"
 
 set_project(PROJECT_NAME)
