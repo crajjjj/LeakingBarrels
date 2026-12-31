@@ -3,6 +3,9 @@ Scriptname LeakyBarrelsTest Hidden
 SKSE\CustomConsole\LeakyBarrels.yaml: "barrel place".
 Returned strings print to the console; they must never contain a percent sign.}
 
+; The z of the floor under a spot near the player, from LeakyBarrels.dll; z itself if there is none.
+Float Function FloorUnder(Float x, Float y, Float z) global native
+
 ; Puts a mead barrel in front of the player, its tap towards them.
 ; Params in YAML order: distance, height, turn
 String Function Place(Float distance, Float height, Float turn) global
@@ -71,8 +74,13 @@ String Function Put(String kind, Float distance, Float height, Float turn) globa
 	If !barrel
 		Return "The game placed nothing."
 	EndIf
+	; on the floor there, which is not at the height of the player's feet on a slope
 	Float facing = player.GetAngleZ()
-	barrel.MoveTo(player, distance * Math.Sin(facing), distance * Math.Cos(facing), height, false)
+	Float dx = distance * Math.Sin(facing)
+	Float dy = distance * Math.Cos(facing)
+	Float feet = player.GetPositionZ()
+	Float ground = FloorUnder(player.GetPositionX() + dx, player.GetPositionY() + dy, feet)
+	barrel.MoveTo(player, dx, dy, ground - feet + height, false)
 	barrel.SetAngle(0.0, 0.0, facing + turn)
 	barrel.Enable()
 	Return "Barrel placed. Close the console and shoot it."

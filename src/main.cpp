@@ -1,3 +1,4 @@
+#include "Console.h"
 #include "Hooks.h"
 #include "Leaks.h"
 #include "Pools.h"
@@ -41,6 +42,9 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	}
 	if (const auto* saves = SKSE::GetSerializationInterface()) {
 		LeakyBarrels::Pools::Register(*saves);
+	}
+	if (const auto* papyrus = SKSE::GetPapyrusInterface(); !papyrus || !papyrus->Register(LeakyBarrels::Console::Register)) {
+		logger::warn("could not register the console harness' natives; \"barrel place\" stands barrels at the height of your feet");
 	}
 	return true;
 }

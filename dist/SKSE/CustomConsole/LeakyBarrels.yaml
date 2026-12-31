@@ -21,7 +21,7 @@ subs:
       - name: height
         type: float
         default: 0
-        help: Game units above your feet; 60 shows the stream better
+        help: Game units above the ground there; 60 shows the stream better
       - name: turn
         type: float
         default: 0
@@ -41,7 +41,7 @@ subs:
       - name: height
         type: float
         default: 0
-        help: Game units above your feet
+        help: Game units above the ground there
       - name: turn
         type: float
         default: 0

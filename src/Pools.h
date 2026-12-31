@@ -7,8 +7,8 @@
 
 namespace LeakyBarrels::Pools
 {
-	// Lays one on the floor. False if the game has none to give.
-	bool Lay(const RE::TESObjectREFR& a_barrel, RE::TESObjectCELL& a_cell, const Point& a_point);
+	// Lays one on the floor. a_on, what the floor is, is for the log. False if the game has none to give.
+	bool Lay(const RE::TESObjectREFR& a_barrel, RE::TESObjectCELL& a_cell, const Point& a_point, std::string_view a_on);
 
 	// True while a pool of that barrel lies there.
 	bool Has(RE::FormID a_barrel);

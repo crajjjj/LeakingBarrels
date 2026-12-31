@@ -116,7 +116,7 @@ namespace LeakyBarrels::Pools
 		}
 	}
 
-	bool Lay(const RE::TESObjectREFR& a_barrel, RE::TESObjectCELL& a_cell, const Point& a_point)
+	bool Lay(const RE::TESObjectREFR& a_barrel, RE::TESObjectCELL& a_cell, const Point& a_point, std::string_view a_on)
 	{
 		auto* base = RE::TESForm::LookupByID<RE::TESBoundObject>(kTrapOilPool01);
 		auto* data = RE::TESDataHandler::GetSingleton();
@@ -130,7 +130,7 @@ namespace LeakyBarrels::Pools
 			logger::warn("the game would not place an oil pool");
 			return false;
 		}
-		logger::info("{:08X}: oil pool {:08X} at ({:.1f}, {:.1f}, {:.1f})", a_barrel.GetFormID(), pool->GetFormID(), a_point.x, a_point.y, a_point.z);
+		logger::info("{:08X}: oil pool {:08X} at ({:.1f}, {:.1f}, {:.1f}), on {}", a_barrel.GetFormID(), pool->GetFormID(), a_point.x, a_point.y, a_point.z, a_on);
 		const std::scoped_lock lock(g_lock);
 		g_pools.push_back({ pool->GetFormID(), a_barrel.GetFormID() });
 		return true;

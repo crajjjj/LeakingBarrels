@@ -12,7 +12,7 @@
 namespace LeakyBarrels
 {
 	inline constexpr float       kLeastHead = 0.05f;  // liquid above a hole it takes to make a leak
-	inline constexpr std::size_t kMostHoles = 4;      // running at once; PourFX lets 8 pours run in all
+	inline constexpr std::size_t kMostHoles = 4;      // running at once in one barrel; [general] max_streams counts all of them
 
 	struct Hole
 	{
@@ -47,6 +47,11 @@ namespace LeakyBarrels
 		// as run dry.
 		bool Open(const Hole& a_hole, const Stop& a_stop);
 
+		// Closes the highest hole, not the newest one when a_spareNewest, and divides what is
+		// above the others between them. What it had not let out yet stays in the barrel.
+		// Settle first. False: there is no such hole.
+		bool CloseHighest(const Stop& a_stop, bool a_spareNewest);
+
 		// Forgets the holes that got no pour: what they were to let out stays in the barrel.
 		void DropRefused();
 
@@ -59,4 +64,9 @@ namespace LeakyBarrels
 		float             _level{ 1.0f };
 		std::vector<Hole> _holes;
 	};
+
+	// Which barrel closes a hole when more run in all than PourFX is to be asked for: the one
+	// with the most running, the one just hit among equals, which never closes the hole it
+	// just got. a_running: running holes by barrel, the new one counted. npos: none can.
+	std::size_t WhichCloses(const std::vector<std::size_t>& a_running, std::size_t a_hit);
 }

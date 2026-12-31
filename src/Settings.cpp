@@ -64,6 +64,11 @@ namespace LeakyBarrels
 		return { Barrel{ .liquid = std::move(verdict.liquid), .volume = 0.0f, .flow = 0.0f, .burns = verdict.burns }, std::move(verdict.why) };
 	}
 
+	float Settings::PoolLiftOn(std::uint8_t a_layer) const
+	{
+		return a_layer < poolLifts.size() ? poolLifts[a_layer].value_or(poolLift) : poolLift;
+	}
+
 	void Settings::Load(const char* a_file)
 	{
 		auto settings = std::make_shared<Settings>();
@@ -71,11 +76,24 @@ namespace LeakyBarrels
 			const auto file = toml::parse_file(a_file);
 			settings->enabled = file["general"]["enabled"].value_or(true);
 			settings->debugLog = file["general"]["debug_log"].value_or(false);
+			settings->maxStreams = static_cast<int>(std::clamp<std::int64_t>(file["general"]["max_streams"].value_or<std::int64_t>(settings->maxStreams), 1, 32));
 			if (const auto* pool = file["pool"].as_table()) {
 				settings->pools = (*pool)["enabled"].value_or(true);
 				settings->poolAfter = Number(*pool, "after", settings->poolAfter, 0.0f, 1000000.0f);
 				settings->poolLife = Number(*pool, "life", settings->poolLife, 10.0f, 86400.0f);
 				settings->poolUneven = Number(*pool, "uneven", settings->poolUneven, 0.5f, 18.0f);
+				settings->poolLift = Number(*pool, "lift", settings->poolLift, 0.0f, 10.0f);
+				if (const auto* lifts = (*pool)["lifts"].as_table()) {
+					for (const auto& [key, node] : *lifts) {
+						const auto layer = LayerCalled(key.str());
+						if (!layer) {
+							logger::warn("{}: [pool.lifts] names no surface \"{}\" on line {}; ignored", a_file, key.str(), node.source().begin.line);
+							continue;
+						}
+						const float lift = node.value_or(settings->poolLift);
+						settings->poolLifts[*layer] = std::isfinite(lift) ? std::clamp(lift, 0.0f, 10.0f) : settings->poolLift;
+					}
+				}
 			}
 			if (const auto* detect = file["detect"].as_table()) {
 				auto& detection = settings->detection;
@@ -125,8 +143,8 @@ namespace LeakyBarrels
 			logger::error("{}, line {}: {}. The settings before it stay", a_file, error.source().begin.line, error.description());
 			return;
 		}
-		logger::info("settings: {}, {} barrels listed; others by {} kinds of mesh and name: {}", settings->enabled ? "on" : "off", settings->barrels.size(),
-			settings->detection.kinds.size(), settings->detection.enabled ? "on" : "off");
+		logger::info("settings: {}, {} streams at once, {} barrels listed; others by {} kinds of mesh and name: {}", settings->enabled ? "on" : "off",
+			settings->maxStreams, settings->barrels.size(), settings->detection.kinds.size(), settings->detection.enabled ? "on" : "off");
 		const std::scoped_lock lock(g_lock);
 		g_settings = std::move(settings);
 	}

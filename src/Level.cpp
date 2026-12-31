@@ -54,6 +54,36 @@ namespace LeakyBarrels
 		return true;
 	}
 
+	bool Level::CloseHighest(const Stop& a_stop, bool a_spareNewest)
+	{
+		const auto last = a_spareNewest && !_holes.empty() ? std::prev(_holes.end()) : _holes.end();
+		const auto highest = std::max_element(_holes.begin(), last, [](const Hole& a, const Hole& b) { return a.height < b.height; });
+		if (highest == last) {
+			return false;
+		}
+		if (highest->pour) {
+			a_stop(highest->pour);
+		}
+		_holes.erase(highest);
+		Divide();
+		return true;
+	}
+
+	std::size_t WhichCloses(const std::vector<std::size_t>& a_running, std::size_t a_hit)
+	{
+		std::size_t chosen = static_cast<std::size_t>(-1);
+		for (std::size_t i = 0; i < a_running.size(); ++i) {
+			const std::size_t closable = i == a_hit ? std::max<std::size_t>(a_running[i], 1) - 1 : a_running[i];
+			if (closable == 0) {
+				continue;
+			}
+			if (chosen == static_cast<std::size_t>(-1) || a_running[i] > a_running[chosen] || (a_running[i] == a_running[chosen] && i == a_hit)) {
+				chosen = i;
+			}
+		}
+		return chosen;
+	}
+
 	void Level::DropRefused()
 	{
 		std::erase_if(_holes, [](const Hole& a_hole) { return !a_hole.pour; });

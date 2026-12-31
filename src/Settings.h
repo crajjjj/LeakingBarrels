@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Kinds.h"
+#include "Layers.h"
 
 namespace LeakyBarrels
 {
@@ -20,12 +21,16 @@ namespace LeakyBarrels
 	{
 		bool                enabled{ true };
 		bool                debugLog{ false };
+		int                 maxStreams{ 8 };  // holes running at once in all barrels, at most PourFX's max_pours
 		bool                pools{ true };
 		float               poolAfter{ 1000.0f };  // ml that ran out before there is one
 		float               poolLife{ 300.0f };    // seconds it lies there unless it burns
 		float               poolUneven{ 5.0f };    // game units the floor may rise or fall under it
+		float               poolLift{ 0.0f };      // game units it lies above the floor
 		std::vector<Barrel> barrels;
 		Detection           detection;
+
+		std::array<std::optional<float>, kLayers.size()> poolLifts;  // [pool.lifts], by the floor's collision layer
 
 		struct Found
 		{
@@ -35,6 +40,7 @@ namespace LeakyBarrels
 
 		// The barrel as it is listed, or as its mesh and its name in the game tell.
 		[[nodiscard]] Found Find(std::string_view a_model, std::string_view a_name) const;
+		[[nodiscard]] float PoolLiftOn(std::uint8_t a_layer) const;  // its own lift, or poolLift
 
 		static constexpr auto kFile = "Data/SKSE/Plugins/LeakyBarrels.toml";
 

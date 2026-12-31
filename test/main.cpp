@@ -68,12 +68,30 @@ namespace
 		bool Shoot(float a_height)
 		{
 			Settle();
-			const float left = level.Left();
-			Hole        hole;
+			Hole hole;
 			hole.height = a_height;
 			if (!level.Open(hole, [&](std::int32_t a_pour) { pours.erase(a_pour); })) {
 				return false;
 			}
+			RunAgain();
+			return true;
+		}
+
+		// As the plugin does for a barrel that gives up a hole to another one.
+		bool GiveUpHole()
+		{
+			Settle();
+			if (!level.CloseHighest([&](std::int32_t a_pour) { pours.erase(a_pour); }, false)) {
+				return false;
+			}
+			RunAgain();
+			return true;
+		}
+
+		// Every hole starts again with its share, as Leaks::Run has them.
+		void RunAgain()
+		{
+			const float left = level.Left();
 			for (auto& open : level.Holes()) {
 				pours.erase(open.pour);
 				if (refuses) {
@@ -84,7 +102,6 @@ namespace
 				pours[last] = { kFlow * std::sqrt(std::max(left - open.height, 0.0f)), kVolume * open.share, kVolume * open.share };
 			}
 			level.DropRefused();
-			return true;
 		}
 	};
 
@@ -178,7 +195,9 @@ int main(int a_count, char** a_arguments)
 			const auto found = settings->Find(a_model, a_name);
 			return found.barrel ? found.barrel->liquid : "-"s;
 		};
-		Check(settings->enabled && settings->detection.enabled && settings->barrels.size() == 16 && settings->detection.kinds.size() == 7, "the shipped settings are read");
+		Check(settings->enabled && settings->detection.enabled && settings->barrels.size() == 16 && settings->detection.kinds.size() == 7 && settings->maxStreams == 8, "the shipped settings are read");
+		Check(LayerCalled("Ground") == 17 && settings->PoolLiftOn(17) == 3.0f && settings->PoolLiftOn(13) == 3.0f && settings->PoolLiftOn(*LayerCalled("static")) == 0.0f,
+			"a pool lies 3 above the ground outdoors and on the floor elsewhere");
 		Check(liquid("Clutter\\Meadery\\MeadBarrel01.nif") == "ale" && liquid("meshes/clutter/meadery/meadbarrel01.nif", "Mead Barrel") == "ale", "a listed barrel");
 		Check(liquid("Clutter\\Meadery\\MeadBarrel01.nif", "Wine Barrel") == "wine" && liquid("Clutter\\Meadery\\MeadBarrel01.nif", "Water Casket") == "water", "its name picks another liquid");
 		Check(liquid("Clutter\\OilBarrel\\BFXOilBarrelOpen01.nif", "Water Vat") == "oil", "but only where the settings let it");
@@ -319,6 +338,33 @@ int main(int a_count, char** a_arguments)
 		Check(barrel.Shoot(0.4f), "and the barrel leaks once it is not");
 		barrel.Run(200.0f);
 		Check(Near(barrel.total, 0.6f * kVolume, 60.0f), "down to that hole");
+	}
+	{
+		// reported 2026-12-31: with three barrels leaking PourFX cut streams past its eight
+		constexpr auto kNone = static_cast<std::size_t>(-1);
+		Check(WhichCloses({ 4, 4, 1 }, 2) == 0 && WhichCloses({ 2, 4 }, 0) == 1, "the barrel with the most running holes gives one up");
+		Check(WhichCloses({ 3, 3, 3 }, 2) == 2 && WhichCloses({ 4, 3, 4 }, 2) == 2, "the one just hit, among equals");
+		Check(WhichCloses({ 1, 1, 1, 1, 1 }, 4) == 0, "but not the hole it just got");
+		Check(WhichCloses({ 0, 1 }, 1) == kNone && WhichCloses({}, kNone) == kNone, "and none when nothing else runs");
+
+		Drained barrel;
+		barrel.Shoot(0.2f);
+		barrel.Run(1.0f);
+		barrel.Shoot(0.5f);
+		barrel.Run(1.0f);
+		barrel.Settle();
+		const float before = barrel.level.Left();
+		Check(barrel.GiveUpHole() && barrel.level.Holes().size() == 1 && barrel.level.Holes().front().height == 0.2f && barrel.pours.size() == 1,
+			"a barrel that gives up a hole closes its highest");
+		Check(Near(barrel.level.Left(), before, 0.001f), "and what is in it stays");
+		barrel.Run(200.0f);
+		Check(Near(barrel.total, 0.8f * kVolume, 60.0f), "to run out through the other one, down to it");
+
+		Drained newest;
+		newest.Shoot(0.3f);
+		Check(!newest.level.CloseHighest([](std::int32_t) {}, true) && newest.level.Holes().size() == 1, "the newest hole is spared when asked");
+		newest.Shoot(0.1f);
+		Check(newest.level.CloseHighest([](std::int32_t) {}, true) && newest.level.Holes().front().height == 0.1f, "and the one before it closes");
 	}
 	std::printf(g_failed ? "%d failed\n" : "all passed\n", g_failed);
 	return g_failed ? 1 : 0;

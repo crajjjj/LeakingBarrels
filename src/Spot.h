@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <optional>
 
@@ -20,6 +21,7 @@ namespace LeakyBarrels
 		Point point;
 		float up{ 0.0f };     // the z of the surface's normal: 1 a level floor, 0 a wall
 		bool  fixed{ true };  // false for clutter and bodies, which a pool does not lie on
+		std::uint8_t layer{ 0 };  // the game's collision layer of what was hit, as Layers.h names them
 	};
 
 	// What is in the way from one point to another. The second argument: only fixed things.

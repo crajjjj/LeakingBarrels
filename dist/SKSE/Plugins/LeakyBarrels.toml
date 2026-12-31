@@ -4,6 +4,9 @@
 [general]
 enabled = true
 debug_log = true        # every arrow that hits an object, with its mesh and what it is taken for, in LeakyBarrels.log
+max_streams = 8         # holes running at once in all barrels together. No more than PourFX's max_pours: past that PourFX
+                        # cuts a stream short and the barrel counts as empty. One more closes the highest hole of the
+                        # barrel with the most, whose liquid stays in. A barrel runs four at most, whatever this says
 
 # Barrels with burns = true leave a pool of oil, the one the game's own traps use: fire and
 # lightning light it. It needs a level floor; on stairs, slopes and rough ground there is none.
@@ -12,6 +15,11 @@ enabled = true
 after = 1000            # millilitres that have to run out first; less leaves only a puddle that does not burn
 life = 300              # seconds it lies there unless it burns
 uneven = 5              # game units (70 are a metre) the floor may rise or fall under it
+lift = 0                # game units it lies above the floor
+
+[pool.lifts]            # lift by what the floor is, for what this names: static, anim_static, terrain, ground, trees
+ground = 3              # what the ground outdoors is, which PourFX's puddles sink into below 3 as well
+terrain = 3             # the landscape's own layer, likewise
 
 # Barrels of other mods, which nobody listed below. They are told by the name the game shows
 # ("Wine Barrel") and by the name of the mesh file, without folder and .nif. The size of the

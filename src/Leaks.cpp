@@ -16,6 +16,8 @@ namespace LeakyBarrels::Leaks
 		constexpr float        kFacesUp = 0.7f;      // a hole in the lid does not run
 		constexpr float        kOutOfWood = 1.0f;    // game units from the surface to the mouth
 		constexpr float        kUnits = 70.0f;       // game units in a metre, as PourFX has it
+		constexpr float        kOverFloor = 2.0f;    // game units above a pool's place its floor is looked for from...
+		constexpr float        kUnderFloor = 20.0f;  // ...down to this far below; from higher up, a shelf over it would count
 		constexpr std::int32_t kSourceSpace = 0;     // the hole goes where the barrel goes
 
 		struct PourFX
@@ -30,10 +32,12 @@ namespace LeakyBarrels::Leaks
 
 		struct Leaking
 		{
-			Level level;
-			float volume{ 0.0f };
-			float tap{ 0.0f };
-			float height{ 0.0f };  // game units, of the vessel
+			Level       level;
+			float       volume{ 0.0f };
+			float       tap{ 0.0f };
+			float       height{ 0.0f };  // game units, of the vessel
+			float       flow{ 0.0f };    // ml a second from a hole at the bottom of a full one
+			std::string liquid;
 
 			// for a pool of oil
 			RE::ObjectRefHandle target;
@@ -158,7 +162,7 @@ namespace LeakyBarrels::Leaks
 		// Holes are kept in the barrel's own axes, as PourFX takes them.
 		RE::NiPoint3 AsPoint(const float (&a_values)[3]) { return { a_values[0], a_values[1], a_values[2] }; }
 
-		bool LayPool(RE::TESObjectREFR& a_barrel, const std::vector<Hole>& a_holes, float a_level, float a_height, float a_uneven)
+		bool LayPool(RE::TESObjectREFR& a_barrel, const std::vector<Hole>& a_holes, float a_level, float a_height, const Settings& a_settings)
 		{
 			const RE::NiPointer<RE::NiAVObject> model(a_barrel.Get3D());
 			auto*                               cell = a_barrel.GetParentCell();
@@ -172,13 +176,94 @@ namespace LeakyBarrels::Leaks
 				const auto spot = Landing({ mouth.x, mouth.y, mouth.z }, { along.x, along.y, along.z }, SpeedOf(a_level - hole.height, a_height) * kUnits, cast);
 				if (!spot) {
 					logger::info("{:08X}: the oil lands on no floor; no pool", a_barrel.GetFormID());
-				} else if (!IsLevel(*spot, a_uneven, cast)) {
+				} else if (!IsLevel(*spot, a_settings.poolUneven, cast)) {
 					logger::info("{:08X}: the floor at ({:.1f}, {:.1f}, {:.1f}) is uneven; no pool", a_barrel.GetFormID(), spot->x, spot->y, spot->z);
-				} else if (Pools::Lay(a_barrel, *cell, *spot)) {
-					return true;
+				} else {
+					// What the floor is decides how high the pool lies: on the landscape it would sink in.
+					const auto under = cast({ spot->x, spot->y, spot->z + kOverFloor }, { spot->x, spot->y, spot->z - kUnderFloor }, true);
+					const auto layer = under ? under->layer : std::uint8_t{ 0 };
+					if (Pools::Lay(a_barrel, *cell, { spot->x, spot->y, spot->z + a_settings.PoolLiftOn(layer) }, LayerName(layer))) {
+						return true;
+					}
 				}
 			}
 			return false;
+		}
+
+		// Starts every hole of the barrel with its share. PourFX cannot change what a running
+		// pour has left, so the holes that were open stop and start again: as strong as they
+		// were, there is no gap to see, and they land in the same PourFX puddles. Under g_lock.
+		void Run(RE::TESObjectREFR& a_target, Leaking& a_leaking)
+		{
+			auto&       level = a_leaking.level;
+			const float left = level.Left();
+			for (auto& open : level.Holes()) {
+				if (open.pour) {
+					g_pourFX.stop(open.pour);
+				}
+				const float head = std::max(left - open.height, 0.0f);
+				const float speed = SpeedOf(head, a_leaking.height);
+				const float flow = a_leaking.flow * std::sqrt(head);
+				const float volume = a_leaking.volume * open.share;
+				open.pour = flow > 0.0f && volume > 0.0f ? g_pourFX.pour(&a_target, "", a_leaking.liquid.c_str(), flow, 0.0f, volume, speed, kSourceSpace,
+															   open.normal[0], open.normal[1], open.normal[2], open.point[0], open.point[1], open.point[2]) :
+				                                           0;
+				logger::info("  hole at {:.0f}%: {}", open.height * 100.0f,
+					open.pour ? std::format("pour {}, {:.0f} ml of {} at {:.0f} ml/s, {:.1f} m/s", open.pour, volume, a_leaking.liquid, flow, speed) :
+					flow > 0.0f && volume > 0.0f ? std::format("PourFX refused to pour \"{}\", see PourFX.log; the barrel keeps it", a_leaking.liquid) :
+												   "run dry"s);
+			}
+			level.DropRefused();
+			if (a_leaking.burns && Pools::Has(a_target.GetFormID())) {
+				for (const auto& open : level.Holes()) {
+					g_pourFX.setPuddles(open.pour, false);  // it lands in the pool
+				}
+			}
+		}
+
+		// PourFX runs max_pours pours at once and past that cuts one short, which here would
+		// count as run dry. So past max_streams in all a hole closes here first: the highest
+		// of the barrel with the most running, whose liquid stays in. Under g_lock, once the
+		// barrel that was hit has its new hole and before its holes run.
+		void MakeRoom(RE::FormID a_hit, std::size_t a_most)
+		{
+			for (int round = 0; round < 64; ++round) {
+				std::vector<RE::FormID>  ids;
+				std::vector<std::size_t> running;
+				std::size_t              hit = static_cast<std::size_t>(-1);
+				std::size_t              total = 0;
+				for (auto& [id, leaking] : g_barrels) {
+					auto&             holes = leaking.level.Holes();
+					const std::size_t count = id == a_hit ? holes.size() :
+					                                        static_cast<std::size_t>(std::ranges::count_if(holes, [](const Hole& a_hole) {
+																return a_hole.pour && g_pourFX.isPouring(a_hole.pour);
+															}));
+					if (id == a_hit) {
+						hit = ids.size();
+					}
+					ids.push_back(id);
+					running.push_back(count);
+					total += count;
+				}
+				const auto which = total > a_most ? WhichCloses(running, hit) : static_cast<std::size_t>(-1);
+				if (which >= ids.size()) {
+					return;
+				}
+				auto& leaking = g_barrels.at(ids[which]);  // no barrel is added here: the caller's references hold
+				if (which == hit) {
+					leaking.level.CloseHighest(g_pourFX.stop, true);
+					logger::info("  {} streams run in all: its highest hole closes", total);
+					continue;
+				}
+				// it gives up a hole and runs again with what is left divided anew
+				leaking.level.Settle(leaking.volume, g_pourFX.isPouring, g_pourFX.poured);
+				if (leaking.level.CloseHighest(g_pourFX.stop, false)) {
+					logger::info("  {} streams run in all: the highest hole of {:08X} closes", total, ids[which]);
+					if (const auto target = leaking.target.get()) {
+						Run(*target, leaking);
+					}
+				}
+			}
 		}
 	}
 
@@ -248,7 +333,7 @@ namespace LeakyBarrels::Leaks
 		for (auto& due : dues) {
 			std::ranges::sort(due.holes, {}, &Hole::height);  // the lowest runs longest
 			const auto target = due.target.get();
-			const bool laid = target && LayPool(*target, due.holes, due.level, due.height, settings->poolUneven);
+			const bool laid = target && LayPool(*target, due.holes, due.level, due.height, *settings);
 
 			const std::scoped_lock lock(g_lock);
 			const auto             found = g_barrels.find(due.barrel);
@@ -351,6 +436,8 @@ namespace LeakyBarrels::Leaks
 		leaking.volume = barrel.volume;
 		leaking.tap = barrel.tap;
 		leaking.height = height;
+		leaking.flow = barrel.flow;
+		leaking.liquid = barrel.liquid;
 		leaking.target = a_hit.target;
 		leaking.burns = barrel.burns;
 		level.Settle(barrel.volume, g_pourFX.isPouring, g_pourFX.poured);
@@ -362,33 +449,10 @@ namespace LeakyBarrels::Leaks
 		if (!runs) {
 			return;
 		}
-
-		// PourFX cannot change what a running pour has left, so the holes that were open
-		// start again with their new share: as strong as they were, there is no gap to see.
-		for (auto& open : level.Holes()) {
-			if (open.pour) {
-				g_pourFX.stop(open.pour);
-			}
-			const float head = std::max(left - open.height, 0.0f);
-			const float speed = SpeedOf(head, height);
-			const float flow = barrel.flow * std::sqrt(head);
-			const float volume = barrel.volume * open.share;
-			open.pour = flow > 0.0f && volume > 0.0f ? g_pourFX.pour(target.get(), "", barrel.liquid.c_str(), flow, 0.0f, volume, speed, kSourceSpace,
-														   open.normal[0], open.normal[1], open.normal[2], open.point[0], open.point[1], open.point[2]) :
-			                                           0;
-			logger::info("  hole at {:.0f}%: {}", open.height * 100.0f,
-				open.pour ? std::format("pour {}, {:.0f} ml of {} at {:.0f} ml/s, {:.1f} m/s", open.pour, volume, barrel.liquid, flow, speed) :
-				flow > 0.0f && volume > 0.0f ? std::format("PourFX refused to pour \"{}\", see PourFX.log; the barrel keeps it", barrel.liquid) :
-											   "run dry"s);
-		}
-		level.DropRefused();
+		MakeRoom(target->GetFormID(), static_cast<std::size_t>(settings->maxStreams));
+		Run(*target, leaking);
 		if (leaking.burns && settings->pools && !level.Holes().empty()) {
 			leaking.tried = false;
-			if (Pools::Has(target->GetFormID())) {
-				for (const auto& open : level.Holes()) {
-					g_pourFX.setPuddles(open.pour, false);
-				}
-			}
 			Clock::Start();
 		}
 	}

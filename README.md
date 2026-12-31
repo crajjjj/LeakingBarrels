@@ -12,26 +12,31 @@ Shoot a barrel with an arrow or a bolt and it leaks where you hit it: mead barre
 barrels of Castle Volkihar, large rain barrels, brewing vats, oil barrels and the giant barrels of Sovngarde. The lower the
 hole, the harder and longer it runs. A barrel runs down to its lowest hole: an arrow above
 the liquid does nothing, one farther down lets out what is left above it, and two open holes
-share it. Up to four run at once; a fifth closes the highest. Loading a save fills every barrel
-again.
+share it. Up to four run at once; a fifth closes the highest. All barrels together run eight at
+most (`max_streams` in the settings, no more than PourFX's `max_pours`): one more closes the
+highest hole of the barrel with the most, and what was above it stays in. Loading a save fills
+every barrel again.
 
 With a mod that lets you fill bottles at mead barrels (Dynamic Things Alternative does), that
 stops once the liquid has leaked to below the tap.
 
 Once an oil barrel has let out about a litre, a pool of oil lies under the leak, like the ones in tombs. Fire
 and lightning light it. It needs a level floor, so there is none on stairs, slopes or rough
-ground. An unlit pool dries up after five minutes, or when you leave.
+ground. An unlit pool dries up after five minutes, or when you leave. On the landscape it lies
+3 units higher (`[pool.lifts]` in the settings), as PourFX's puddles do there.
 
 Barrels of other mods leak as well, if the name shown in the game ("Wine Barrel") or the name
 of their mesh tells what is in them. Ordinary barrels, mostly containers with food or other loot, stay dry;
 `plain` in the settings changes that.
 
 Needs SKSE, Address Library and [PourFX](https://github.com/crajjjj/PourFX), 0.1.1 or newer for the oil.
+With PourFX 0.3.0 or newer the holes of a barrel share their puddles, and a barrel that gets
+another hole keeps the puddles it has; older ones lay a new set over the old each time.
 
 ## Try it
 
 `barrel place` in the console puts a mead barrel in front of you; close the console and
-shoot it. `barrel place 300 60 90` is 300 units away, 60 above your feet, turned by 90
+shoot it. `barrel place 300 60 90` is 300 units away, 60 above the ground there, turned by 90
 degrees. `barrel put rain` places another kind: `mead`, `blood`, `rain`, `bloodrain`, `vat`,
 `sovngarde`, `oil`, `cask`, `named` (an ordinary barrel called "Mead Barrel"), `plain` (stays dry), or `wine`
 and `keg` from Beyond Skyrim: Bruma, then distance, height and turn as above. `barrel bow` gives you a hunting bow and 50 iron arrows. The commands need

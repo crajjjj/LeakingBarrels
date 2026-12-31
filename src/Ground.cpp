@@ -92,12 +92,12 @@ namespace LeakyBarrels::Ground
 						normal = -normal;
 					}
 					const RE::NiPoint3 point = a_from + along * at;
-					found = Found{ { point.x, point.y, point.z }, normal.z, !loose };
+					found = Found{ { point.x, point.y, point.z }, normal.z, !loose, static_cast<std::uint8_t>(layer) };
 					break;
 				}
 			}
 			if (const auto water = WaterHeight(a_cell); water && a_to.z <= *water && (!found || found->point.z < *water)) {
-				return Found{ { a_to.x, a_to.y, *water }, 0.0f, true };
+				return Found{ { a_to.x, a_to.y, *water }, 0.0f, true, static_cast<std::uint8_t>(RE::COL_LAYER::kWater) };
 			}
 			return found;
 		}
